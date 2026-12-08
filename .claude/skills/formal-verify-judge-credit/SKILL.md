@@ -33,9 +33,8 @@ covers async code calling models, so this is a bounded check, not a proof:
 plus the explicit edge cases in the test file.
 
 ```bash
-verification/judge_credit/run.sh                    # full property (~5 s)
-verification/judge_credit/run.sh --exclude-known    # same, skipping the open findings' patterns
-verification/judge_credit/run.sh --deep             # 5,000 random cases per property (~25 s)
+verification/judge_credit/run.sh          # 300 seeded cases per property (~5 s)
+verification/judge_credit/run.sh --deep   # 5,000 random cases per property (~20 s)
 ```
 
 The test file is `verification/judge_credit/test_judge_credit.py`. The
@@ -43,26 +42,21 @@ oracles `judge_grants` and `expected_gdpval` in it are the property, written
 out; change them only when the intended meaning of a verdict changes, never
 to make a run pass.
 
-## Current state: two open findings
+## Current state: passing, no open findings
 
-The full run **fails on the current code** with these two findings. Until
-they are fixed, use `--exclude-known` to check a change for new breaks; it
-passes on the current code.
+Both properties pass, including `--deep`. Two findings from the first run
+were fixed on branch `fix/judge-credit`; they are kept as explicit
+`@example` cases in the test so they can't come back:
 
-- **F1, math judge.** `judged_answer` credits any reply containing the
-  letters CORRECT unless it also contains INCORRECT. Credited although they
-  don't grant: `NOT CORRECT`, `Not correct`, `Partially correct`,
-  `Wrong, but it would be correct if...`, `No. CORRECT answer is 5`,
-  `corrected`. Cause: the substring test on `verdict` in `judged_answer`.
-- **F2, GDPval judge.** `gdpval_rubric_judge` turns `met` into
-  `bool(v.get("met"))`, so the strings `"false"`, `"False"`, `"no"` and `"0"`
-  count as met and earn the item's points (a rubric item marked
-  `"met": "false"` scores 1.0). Cause: the `met = {...}` line in
-  `gdpval_rubric_judge`.
-
-When a finding is fixed: delete its predicate (`known_math_finding` or
-`known_gdpval_finding`) and its use in the test, run the full check, and
-update this section.
+- **F1, math judge (fixed).** `judged_answer` used a substring test, so
+  `NOT CORRECT`, `Partially correct`, `corrected` etc. earned credit. Now
+  `read_verdict` reads whole words, treats INCORRECT/NOT/NO/WRONG/PARTIALLY
+  as a denial, and asks the judge again (up to 3 times) only when the reply
+  is neither a grant nor a denial; still unclear = no credit, flagged with
+  `judge_unclear` in the score metadata.
+- **F2, GDPval judge (fixed).** `met` went through `bool()`, so the strings
+  `"false"`/`"no"`/`"0"` counted as met. Now `is_met` counts only `true`,
+  `1`, and the strings "true"/"yes" (any case).
 
 ## Reading a result
 
@@ -81,19 +75,27 @@ update this section.
 
 ## Does a change touch the verified code?
 
-Covered code, and the state it was last confirmed against (the project has
-no git, so the sync marker is the sha256 of each file):
+Covered code:
 
-| File | Covered | sha256 (first 16) |
-|---|---|---|
-| `custom_tasks/math_answer.py` | `judged_answer` (verdict parsing, credit), `JUDGE` prompt | `255afccd4c17a892` |
-| `custom_tasks/gdpval_judged.py` | `gdpval_rubric_judge` (verdict mapping, score arithmetic), `_parse`, `JUDGE_PROMPT` | `e742d75f94a707dc` |
+| File | Covered |
+|---|---|
+| `custom_tasks/math_answer.py` | `read_verdict`, `judged_answer` (verdict parsing, credit, retry), `JUDGE` prompt |
+| `custom_tasks/gdpval_judged.py` | `is_met`, `gdpval_rubric_judge` (verdict mapping, score arithmetic), `_parse`, `JUDGE_PROMPT` |
 
-Check with `sha256sum custom_tasks/math_answer.py custom_tasks/gdpval_judged.py`.
-A different hash means the covered code changed: rerun the check, confirm the
-oracles still describe the code's intended behavior, then update the hashes in
-this table. Only update a hash after that confirmation. If the project moves
-to git, replace the hashes with the commit you confirmed at.
+Sync point: the verification was last confirmed at the most recent commit
+that changed **this file**. Find it and what changed since:
+
+```bash
+SYNC=$(git log -1 --format=%h -- .claude/skills/formal-verify-judge-credit/SKILL.md)
+git diff --stat $SYNC -- custom_tasks/math_answer.py custom_tasks/gdpval_judged.py
+```
+
+Any output means the covered code changed after the last confirmation: rerun
+the check and confirm the oracles still describe the intended behavior. Then
+commit a change to this file (even just updating the "Current state"
+section) together with or after that code, so the sync point moves. Edit this
+file only when you have reconfirmed; an unrelated edit would move the sync
+point without a check.
 
 ## Not covered
 

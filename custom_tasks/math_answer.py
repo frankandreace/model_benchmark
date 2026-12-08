@@ -81,6 +81,23 @@ def _matharena(path: str, revision: str):
     )
 
 
+NEGATORS = {"INCORRECT", "NOT", "NO", "WRONG", "PARTIALLY"}
+
+
+def read_verdict(reply: str) -> bool | None:
+    """True if the judge's reply grants credit, False if it denies it, None if unclear.
+
+    Word-based, not substring-based: "NOT CORRECT", "Partially correct" and
+    "corrected" must not count as CORRECT.
+    """
+    words = set(re.findall(r"[A-Za-z]+", reply.upper()))
+    if words & NEGATORS:
+        return False
+    if "CORRECT" in words:
+        return True
+    return None
+
+
 @scorer(metrics=[accuracy(), stderr()])
 def judged_answer(judge_role: str = "grader", tail_chars: int = 4000):
     async def score(state: TaskState, target: Target) -> Score:
@@ -90,17 +107,22 @@ def judged_answer(judge_role: str = "grader", tail_chars: int = 4000):
         m = re.findall(r"ANSWER:\s*(.+)", response)
         extracted = m[-1].strip() if m else None
         judge = get_model(role=judge_role, required=True)
-        verdict = ""
-        for _ in range(3):
-            verdict = (await judge.generate(JUDGE.format(
+        reply, granted = "", None
+        for _ in range(3):  # ask again only when the reply is neither a grant nor a denial
+            reply = (await judge.generate(JUDGE.format(
                 problem=state.input_text,
                 reference=target.text,
                 response=response[-tail_chars:],
-            ))).completion.strip().upper()
-            if "INCORRECT" in verdict or "CORRECT" in verdict:
+            ))).completion.strip()
+            granted = read_verdict(reply)
+            if granted is not None:
                 break
-        ok = "CORRECT" in verdict and "INCORRECT" not in verdict
-        return Score(value=CORRECT if ok else INCORRECT, answer=extracted, explanation=verdict[:200])
+        return Score(
+            value=CORRECT if granted else INCORRECT,
+            answer=extracted,
+            explanation=reply[:200] if granted is not None else f"no clear verdict after 3 tries: {reply[:200]}",
+            metadata={"judge_unclear": granted is None},
+        )
 
     return score
 

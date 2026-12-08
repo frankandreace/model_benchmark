@@ -133,6 +133,21 @@ def _parse(text: str) -> list[dict[str, Any]] | None:
         return None
 
 
+def is_met(value: Any) -> bool:
+    """Whether a judge's `met` value says the criterion is met.
+
+    Only explicit yeses count. bool() is wrong here: judges sometimes write
+    "false" or "no" as strings, and any non-empty string is truthy.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == 1
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "yes"}
+    return False
+
+
 @scorer(metrics=[mean(), stderr()])
 def gdpval_rubric_judge(
     judge_role: str = "grader",
@@ -175,7 +190,7 @@ def gdpval_rubric_judge(
             return Score(value=0, answer=answer, explanation=f"unparseable judge reply: {raw[:500]}",
                          metadata={"judge_failed": True})
 
-        met = {str(v.get("id")): bool(v.get("met")) for v in verdicts if isinstance(v, dict)}
+        met = {str(v.get("id")): is_met(v.get("met")) for v in verdicts if isinstance(v, dict)}
         possible = sum(r["score"] for r in rubric if r["score"] > 0)
         earned = sum(r["score"] for r in rubric if met.get(r["rubric_item_id"]))
         value = max(0.0, earned) / possible if possible else 0.0
@@ -183,7 +198,8 @@ def gdpval_rubric_judge(
             value=value,
             answer=answer,
             explanation="\n".join(
-                f"{'✔' if v.get('met') else '✘'} {v.get('id')}: {v.get('reason', '')}" for v in verdicts
+                f"{'✔' if is_met(v.get('met')) else '✘'} {v.get('id')}: {v.get('reason', '')}"
+                for v in verdicts if isinstance(v, dict)
             ),
             metadata={"earned": earned, "possible": possible,
                       "unjudged_items": len([r for r in rubric if r["rubric_item_id"] not in met])},

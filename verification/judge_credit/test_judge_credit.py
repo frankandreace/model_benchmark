@@ -23,7 +23,7 @@ import re
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, assume, example, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from inspect_ai.model import ModelOutput
 from inspect_ai.scorer import CORRECT, Target
@@ -36,24 +36,6 @@ settings.register_profile("default", max_examples=300, derandomize=True, deadlin
 settings.register_profile("deep", max_examples=5000, deadline=None, database=None,
                           suppress_health_check=[HealthCheck.too_slow])
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
-
-# Open findings (see .claude/skills/formal-verify-judge-credit/SKILL.md).
-# With EXCLUDE_KNOWN=1 the generated cases skip exactly these two patterns, so
-# a NEW break stays visible while they are unfixed. Remove a predicate when
-# its finding is fixed.
-EXCLUDE_KNOWN = os.environ.get("EXCLUDE_KNOWN") == "1"
-
-
-def known_math_finding(reply: str) -> bool:
-    # F1: any reply containing the letters CORRECT (but not INCORRECT) is credited.
-    up = reply.upper()
-    return "CORRECT" in up and "INCORRECT" not in up and not judge_grants(reply)
-
-
-def known_gdpval_finding(verdicts) -> bool:
-    # F2: a non-empty string `met` such as "false" or "no" counts as met.
-    return any(isinstance(v["met"], str) and not met_grants(v["met"]) for v in verdicts)
-
 
 def _load(name: str):
     spec = importlib.util.spec_from_file_location(f"ct_{name}", ROOT / "custom_tasks" / f"{name}.py")
@@ -116,8 +98,6 @@ judge_replies = st.one_of(
 @example(reply="NOT CORRECT")
 @example(reply="Not correct")
 def test_math_credit_only_when_judge_grants(reply):
-    if EXCLUDE_KNOWN:
-        assume(not known_math_finding(reply))
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(MATH, "get_model", lambda **kw: FakeJudge(reply))
         score = asyncio.run(MATH.judged_answer()(_state("work...\nANSWER: 42"), Target("42")))
@@ -178,8 +158,6 @@ def expected_gdpval(rubric, verdicts) -> float:
                [{"id": "a", "met": "false", "reason": "r"}]))
 def test_gdpval_credit_only_when_judge_grants(case):
     rubric, verdicts = case
-    if EXCLUDE_KNOWN:
-        assume(not known_gdpval_finding(verdicts))
 
     async def no_files(*a, **k):
         return "(no files)", []
