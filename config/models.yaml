@@ -1,0 +1,70 @@
+# Every model endpoint you can benchmark, use as a judge, or use as the
+# simulated user in τ²-bench, by name.
+#
+#   model:        Inspect model string.
+#                   - Any OpenAI-compatible API (DeepSeek, vLLM, SGLang, Ollama,
+#                     OpenRouter, Together...): openai-api/<label>/<model id the server expects>
+#                   - Native providers: anthropic/<id>, openai/<id>, google/<id>, ...
+#                     (full list: https://inspect.aisi.org.uk/providers.html)
+#   base_url:     API root (optional for native providers).
+#   api_key_env:  Name of the variable in .env holding the key.
+#   config:       Generation settings (max_tokens, temperature, reasoning_effort,
+#                 reasoning_tokens, top_p, seed, timeout...). Keep these
+#                 IDENTICAL across the models you compare.
+#   max_connections: Concurrent requests to this endpoint.
+#   model_args:   Extra provider-specific arguments (optional).
+#   litellm_model: (optional) LiteLLM name for Terminal-Bench, which runs
+#                 through Harbor/LiteLLM instead of Inspect. Derived
+#                 automatically for openai-api/, openai/, anthropic/, google/.
+#
+# Check the model ids below against the DeepSeek API docs and the name your
+# vLLM/SGLang server reports at GET <base_url>/models.
+
+models:
+  # ---------------- models under test ----------------
+  deepseek-4.1-flash-api:
+    model: openai-api/deepseek/deepseek-v4.1-flash      # <- check exact id
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    config: {max_tokens: 32768, temperature: 1.0}
+    max_connections: 32
+
+  deepseek-4.1-pro-api:
+    model: openai-api/deepseek/deepseek-v4.1-pro        # <- check exact id
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    config: {max_tokens: 32768, temperature: 1.0}
+    max_connections: 32
+
+  deepseek-4.1-flash-spark:
+    # Served across the two DGX Sparks by vLLM/SGLang (OpenAI-compatible).
+    model: openai-api/spark/deepseek-v4.1-flash          # <- --served-model-name on the server
+    base_url: http://spark-01:8000/v1                    # <- head node of the pair
+    api_key_env: SPARK_API_KEY
+    config: {max_tokens: 32768, temperature: 1.0, timeout: 3600}
+    max_connections: 8                                   # local box: keep the queue short
+
+  # ---------------- judges / user simulators ----------------
+  claude-opus-5.5:
+    model: anthropic/claude-opus-5-5
+    api_key_env: ANTHROPIC_API_KEY
+    config: {max_tokens: 16000, temperature: 0}
+    max_connections: 16
+
+  gpt-5.5:
+    model: openai/gpt-5.5                               # <- any current OpenAI model
+    api_key_env: OPENAI_API_KEY
+    config: {max_tokens: 16000}
+    max_connections: 16
+
+  # Offline dry-run model (answers with a fixed string): checks the plumbing
+  # (datasets, sandboxes, scoring) without spending tokens.
+  mock:
+    model: mockllm/model
+
+  # Fully local judge, e.g. a second vLLM server:
+  # local-judge:
+  #   model: openai-api/judge/Qwen/Qwen3-235B-A22B
+  #   base_url: http://judge-box:8000/v1
+  #   api_key_env: SPARK_API_KEY
+  #   config: {max_tokens: 8192, temperature: 0}

@@ -1,0 +1,8 @@
+.env
+logs/
+results/
+gdpval_hf_upload/
+.home/
+__pycache__/
+verify-artifacts/
+.hypothesis/

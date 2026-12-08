@@ -1,0 +1,6 @@
+.env
+logs/
+results/
+gdpval_hf_upload/
+.home/
+verify-artifacts/

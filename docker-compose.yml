@@ -1,0 +1,50 @@
+# Run every command from the project folder: the folder is mounted at the
+# SAME absolute path inside the container (${PWD}). Harbor (Terminal-Bench)
+# bind-mounts its task and log folders into sibling containers, and the host
+# daemon resolves those paths on the host, so they must match.
+services:
+  bench:
+    build:
+      context: .
+      args:
+        INSPECT_EVALS_VERSION: ${INSPECT_EVALS_VERSION:-}
+        HARBOR_VERSION: ${HARBOR_VERSION:-}
+    image: model-benchmark:latest
+    env_file: .env
+    environment:
+      HOME: ${PWD}/.home          # Harbor's task cache lands here, under the shared path
+      PYTHONDONTWRITEBYTECODE: "1"  # no root-owned __pycache__ in your folders
+    working_dir: ${PWD}
+    volumes:
+      # Sandboxes run as sibling containers on the host daemon. Anything with
+      # this socket is root on the host: only run what you trust that much.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${PWD}:${PWD}
+      - hf-cache:/cache/hf        # Hugging Face datasets survive between runs
+    extra_hosts:
+      - host.docker.internal:host-gateway
+
+  # Log viewer at http://localhost:${VIEWER_PORT:-7575}. It has no login, so the
+  # port is published on this machine's loopback only. To view from another
+  # machine, use an SSH tunnel: ssh -L 7575:localhost:7575 <this-host>
+  viewer:
+    image: model-benchmark:latest
+    entrypoint:
+      - inspect
+      - view
+      - --host=0.0.0.0
+      - --port=7575
+      - --log-dir=${PWD}/logs
+      - --unsafe-allow-unauthenticated   # safe only because of the loopback-only port below
+      - --trusted-origin=http://localhost:${VIEWER_PORT:-7575}
+      - --trusted-origin=http://127.0.0.1:${VIEWER_PORT:-7575}
+      - --trusted-host=localhost:${VIEWER_PORT:-7575}
+      - --trusted-host=127.0.0.1:${VIEWER_PORT:-7575}
+    volumes:
+      - ${PWD}:${PWD}
+    ports:
+      - "127.0.0.1:${VIEWER_PORT:-7575}:7575"
+    profiles: ["viewer"]
+
+volumes:
+  hf-cache:

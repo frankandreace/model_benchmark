@@ -1,0 +1,123 @@
+# Benchmark registry. To add a benchmark later, add an entry:
+#
+#   task:    an inspect_evals task (`python -m bench list` shows all of them;
+#            new ones arrive when you rebuild the image), a list of tasks, or
+#            your own task file: custom_tasks/<file>.py@<task_function>
+#   roles:   helper models the task asks for, by Inspect role name. Values:
+#              $judge     -> the model given with --judge   (default_judge below)
+#              $user_sim  -> the model given with --user-sim (default_user_sim below)
+#              <name>     -> a fixed entry from models.yaml
+#            Omit for benchmarks scored by formal verification (tests, exact match).
+#   args:    task arguments (the -T options in each eval's README).
+#   eval:    run options: limit, epochs, message_limit, token_limit,
+#            time_limit, max_samples, max_sandboxes, sample_shuffle, ...
+#
+#   runner: harbor   -> runs through Harbor instead of Inspect (Terminal-Bench
+#                       and the other Harbor registry datasets). See terminal_bench.
+#
+# Datasets download on first use and stay cached; `python -m bench prefetch`
+# downloads them ahead of time.
+
+default_judge: claude-opus-5.5
+default_user_sim: gpt-5.5
+
+benchmarks:
+  # Humanity's Last Exam: 2,500 expert questions; a judge model decides if the
+  # final answer matches the reference (that's how the official eval scores).
+  hle:
+    task: inspect_evals/hle
+    roles: {grader: $judge}
+    args:
+      # Most DeepSeek checkpoints are text-only, and DeepSeek reports HLE on
+      # the text-only subset. Set true for vision models.
+      include_multi_modal: false
+      # false = full static set, comparable with the public leaderboard.
+      # true  = 668-question audited "gold" subset (cleaner, cheaper).
+      only_hle_verified_gold: false
+      scorer:
+        scorer: inspect_evals/hle/regex_judge
+        graders: [grader]
+        metrics: [inspect_evals/hle/accuracy, inspect_evals/hle/stderr, inspect_evals/hle/cerr, inspect_evals/hle/unscored]
+        args:
+          template: regex_judge_template
+          instructions: regex_judge_instructions
+          max_grader_attempts: 3
+    eval:
+      max_samples: 32
+
+  # FrontierScience (OpenAI): 100 olympiad problems with short answers + 60
+  # research problems graded on a 10-point rubric. Judge-graded.
+  frontierscience:
+    task: custom_tasks/frontierscience_judged.py@frontierscience_judged
+    roles: {grader: $judge}
+    args: {}
+    eval:
+      max_samples: 32
+
+  # Hard math, public and local (replaces FrontierMath, which only Epoch AI
+  # can run). A judge checks answer equivalence (answers are LaTeX expressions).
+  #   IMO-AnswerBench v2: 400 olympiad problems.
+  imo_answerbench:
+    task: custom_tasks/math_answer.py@math_answer
+    roles: {grader: $judge}
+    args: {source: imo_answerbench}
+    eval:
+      max_samples: 32
+  #   MathArena ArXivMath: research-level questions from recent arXiv papers.
+  #   New sets appear every few months: point `source` at the latest
+  #   (huggingface.co/MathArena). Newer = less chance it was in training data.
+  arxivmath:
+    task: custom_tasks/math_answer.py@math_answer
+    roles: {grader: $judge}
+    args: {source: MathArena/arxivmath-0826}
+    eval:
+      max_samples: 32
+
+  # ARC-AGI-2 public evaluation set (120 tasks). Exact-match grids, two
+  # attempts per test input (pass@2), as in the ARC Prize rules. No judge.
+  arc_agi_2:
+    task: custom_tasks/arc_agi.py@arc_agi
+    args: {version: 2}
+    eval:
+      max_samples: 32
+
+  # LiveCodeBench Pro: competitive programming (C++), judged against hidden
+  # tests with time/memory limits in a local judge container. No judge model.
+  livecodebench_pro:
+    task: inspect_evals/livecodebench_pro
+    args: {}
+    eval:
+      max_samples: 32
+
+  # τ²-bench: customer-service agent with tools, talking to a simulated user.
+  # Pass/fail comes from the final database state (no judge), but the
+  # simulated user is a model: keep it fixed across compared models.
+  tau2:
+    task: [inspect_evals/tau2_airline, inspect_evals/tau2_retail, inspect_evals/tau2_telecom]
+    roles: {user: $user_sim}
+    args: {}
+    eval:
+      max_samples: 16
+
+  # Terminal-Bench 2.0 through Harbor, its official harness, with Harbor's
+  # reference agent (Terminus-2). Tests inside each task container decide pass/fail.
+  terminal_bench:
+    runner: harbor
+    dataset: terminal-bench@2.0
+    agent: terminus-2
+    n_concurrent: 4
+
+  # GDPval gold set: 220 professional tasks producing files (xlsx, docx, pptx,
+  # pdf...). The model works in a sandbox with bash/python. A judge grades
+  # each deliverable against the task's expert-written rubric (see
+  # custom_tasks/gdpval_judged.py). Deliverables are also written to
+  # gdpval_hf_upload/ so you can submit them to OpenAI's official grader.
+  gdpval:
+    task: custom_tasks/gdpval_judged.py@gdpval_judged
+    roles: {grader: $judge}
+    args:
+      include_reference_files: true
+    eval:
+      message_limit: 100
+      max_sandboxes: 8
+      max_samples: 8
