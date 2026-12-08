@@ -31,6 +31,9 @@ RUN uv pip install --system --no-cache \
 # formal-verify-judge-credit skill). Pinned so results are reproducible.
 RUN uv pip install --system --no-cache hypothesis==6.170.33 pytest==9.2.0
 
+# Score charts written by `bench report`.
+RUN uv pip install --system --no-cache matplotlib
+
 # Harbor (Terminal-Bench) gets its own venv so its dependencies can't clash
 # with Inspect's.
 ENV UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin

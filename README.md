@@ -79,7 +79,9 @@ If a run stops, repeat the same command with the same `--run-name` to resume.
 
 ## 4. See results
 
-Score table (also saved to `results/summary.csv`):
+Score table, plus charts `results/scores.png` and `results/scores-dark.png`
+(one bar per model per benchmark, with 95% confidence intervals; every run
+is in `results/summary.csv`):
 
 ```bash
 docker compose run --rm bench report

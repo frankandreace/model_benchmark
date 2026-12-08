@@ -40,6 +40,7 @@ def _inspect_rows(log_dir: str) -> list[dict]:
             "stderr": err,
             "metric": metric,
             "samples": f"{log.results.completed_samples}/{log.results.total_samples}" if log.results else "",
+            "epochs": (log.eval.config.epochs or 1) if log.eval.config else 1,
             "status": log.status,
             "helpers": json.dumps(meta.get("roles") or {}),
             "input_tokens": usage.input_tokens if usage else None,
@@ -54,7 +55,7 @@ def _inspect_rows(log_dir: str) -> list[dict]:
 def _harbor_rows(log_dir: str) -> list[dict]:
     """Harbor job folders: logs/<run>/<benchmark>/<model>/result.json."""
     rows = []
-    for path in Path(log_dir).glob("*/*/*/result.json"):
+    for path in Path(log_dir).rglob("result.json"):  # any --log-dir depth; trial results filtered below
         try:
             data = json.loads(path.read_text())
         except Exception:
@@ -66,7 +67,8 @@ def _harbor_rows(log_dir: str) -> list[dict]:
         ev = next(iter(evals.values()), {})
         metrics = (ev.get("metrics") or [{}])[0]
         value = metrics.get("mean", next(iter(metrics.values()), None))
-        run, bench, model = path.parts[-4], path.parts[-3], path.parts[-2]
+        # Layout written by bench/harbor.py: <run>/<benchmark>/<model>/result.json
+        model, bench, run = path.parent.name, path.parent.parent.name, path.parent.parent.parent.name
         done = stats.get("n_completed_trials", ev.get("n_trials", 0))
         rows.append({
             "benchmark": bench,
@@ -75,6 +77,7 @@ def _harbor_rows(log_dir: str) -> list[dict]:
             "stderr": None,
             "metric": "harbor/mean_reward",
             "samples": f"{done}/{data['n_total_trials']}",
+            "epochs": 1,
             "status": "success" if data.get("finished_at") and done == data["n_total_trials"] else "incomplete",
             "helpers": "{}",
             "input_tokens": stats.get("n_input_tokens"),
@@ -103,3 +106,14 @@ def report(log_dir: str, out: str) -> None:
     print("Latest successful score per model x benchmark:\n")
     print(pivot.to_markdown(floatfmt=".3f"))
     print(f"\nAll runs (stderr, tokens, judge/user-sim, status): {out}")
+
+    from bench import config
+    from bench.plots import plot_scores
+
+    charts = plot_scores(
+        latest,
+        Path(out).parent,
+        model_order=list(config.models()),
+        bench_order=list(config.benchmarks_file().get("benchmarks", {})),
+    )
+    print("Charts: " + ", ".join(str(p) for p in charts))

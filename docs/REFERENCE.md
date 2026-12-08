@@ -44,7 +44,7 @@ config/benchmarks.yaml   benchmark registry (task, args, run options, helper rol
 custom_tasks/            your own tasks: GDPval judge, FrontierScience judge, ARC-AGI
 bench/                   runner: list / prefetch / run / report
 logs/<run>/<benchmark>/  Inspect logs and Harbor job folders
-results/summary.csv      written by `report`
+results/                 written by `report`: summary.csv, scores.png, scores-dark.png
 gdpval_hf_upload/        GDPval deliverables, ready for OpenAI's official grader
 ```
 
@@ -150,7 +150,7 @@ same `--run-name`: finished samples are kept and only the rest run again.
 Results:
 
 ```bash
-docker compose run --rm bench report       # table + results/summary.csv
+docker compose run --rm bench report       # table, results/summary.csv, results/scores*.png
 ```
 
 ```bash
