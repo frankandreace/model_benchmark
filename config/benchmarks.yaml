@@ -11,6 +11,10 @@
 #   args:    task arguments (the -T options in each eval's README).
 #   eval:    run options: limit, epochs, message_limit, token_limit,
 #            time_limit, max_samples, max_sandboxes, sample_shuffle, ...
+#   deterministic:  how `run --deterministic` treats it. Benchmarks without
+#            roles are program-graded and run as they are. A judged
+#            benchmark with a program-graded part gives the args/eval that
+#            select that part here (see labbench2); `false` excludes one.
 #
 #   runner: harbor   -> runs through Harbor instead of Inspect (Terminal-Bench
 #                       and the other Harbor registry datasets). See terminal_bench.
@@ -70,6 +74,71 @@ benchmarks:
     task: custom_tasks/math_answer.py@math_answer
     roles: {grader: $judge}
     args: {source: MathArena/arxivmath-0826}
+    eval:
+      max_samples: 32
+
+  # LAB-Bench (FutureHouse): multiple-choice practical biology research tasks.
+  # Public 80% of the benchmark (FutureHouse holds back the rest), no judge.
+  # LitQA/SuppQA expect literature access; here the model answers from memory.
+  lab_bench:
+    task:
+      - inspect_evals/lab_bench_litqa
+      - inspect_evals/lab_bench_suppqa
+      - inspect_evals/lab_bench_figqa
+      - inspect_evals/lab_bench_tableqa
+      - inspect_evals/lab_bench_dbqa
+      - inspect_evals/lab_bench_protocolqa
+      - inspect_evals/lab_bench_seqqa
+      - inspect_evals/lab_bench_cloning_scenarios
+    args: {}
+    eval:
+      max_samples: 32
+
+  # BixBench v1.5 (FutureHouse): 205 data-analysis questions over 59 real
+  # datasets, answered by an agent with R/Python in FutureHouse's analysis
+  # environment (built locally from custom_tasks/bixbench_env; first build
+  # ~30 min). Graded with the upstream graders; part uses the judge.
+  # Capsules (~6 GB total) download on first use.
+  bixbench:
+    task: custom_tasks/bixbench.py@bixbench
+    roles: {grader: $judge}
+    args: {}
+    eval:
+      message_limit: 80
+      max_sandboxes: 4
+      max_samples: 4
+
+  # LABBench2 (Edison Scientific): ~1,900 open-answer biology research tasks
+  # in 15 subsets, the harder successor of LAB-Bench. Gated on Hugging Face:
+  # accept the terms at huggingface.co/datasets/EdisonScientific/labbench2 and
+  # set HF_TOKEN. seqqa2 and cloning are graded by the official validators /
+  # cloning simulator, the rest by the judge with the official prompts.
+  # mode: inject = text attachments pasted into the prompt, questions that
+  # need images/PDFs skipped (text-only models); file = attach them (multimodal).
+  labbench2:
+    task: custom_tasks/labbench2.py@labbench2
+    roles: {grader: $judge}
+    args: {mode: inject}
+    deterministic:
+      args: {tags: [seqqa2, cloning]}
+    eval:
+      max_samples: 32
+
+  # Protein variant-effect ranking from deep mutational scans. Each sample is
+  # one assay: wild-type sequence, assay description and 50 variants (same
+  # draw for every model); the model ranks them, scored by Spearman's rho
+  # against the measured effects. No judge.
+  #   ProteinGym v1.3: 217 assays (fitness, stability, binding, expression...).
+  proteingym:
+    task: custom_tasks/variant_ranking.py@proteingym
+    args: {n_variants: 50, variant_seed: 0}
+    eval:
+      max_samples: 32
+  #   BindingGYM: 25 protein-protein binding assays; the prompt gives every
+  #   chain of the complex, higher score = stronger binding.
+  bindinggym:
+    task: custom_tasks/variant_ranking.py@bindinggym
+    args: {n_variants: 50, variant_seed: 0}
     eval:
       max_samples: 32
 

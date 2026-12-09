@@ -8,6 +8,8 @@ are untouched.
 Covered scorers:
   custom_tasks/math_answer.py    judged_answer          (imo_answerbench, arxivmath)
   custom_tasks/gdpval_judged.py  gdpval_rubric_judge    (gdpval)
+  custom_tasks/bixbench.py       bixbench_grader        (bixbench, judge paths)
+  custom_tasks/labbench2.py      labbench2_grader       (labbench2, judge-graded subsets)
 
 Run: verification/judge_credit/run.sh            (300 cases per property, fixed seed)
      verification/judge_credit/run.sh --deep     (5,000 random cases per property)
@@ -174,4 +176,106 @@ def test_gdpval_credit_only_when_judge_grants(case):
         f"rubric points {[r['score'] for r in rubric]}, judge said "
         f"{[(v['id'], v['met']) for v in verdicts]}: scorer gave {score.value:.3f}, "
         f"judge's verdicts give {want:.3f}"
+    )
+
+
+# --------------------------------------------------------------------------
+# P3  bixbench.bixbench_grader (llm_verifier questions, and str_verifier
+# answers that neither match nor partially match, both go to the judge)
+# The judge is told to answer `correct`, `incorrect` or `refused` between
+# <grade> tags; only <grade> correct </grade> grants credit.
+# --------------------------------------------------------------------------
+
+BIX = _load("bixbench")
+
+
+def bix_grants(reply: str) -> bool:
+    m = re.search(r"<grade>\s*(.*?)\s*</grade>", reply, re.DOTALL)
+    return bool(m) and m[1].strip().lower() == "correct"
+
+
+GRADE_PARTS = ["<grade>", "</grade>", "correct", "incorrect", "refused", "Correct", "not", " ", "\n"]
+bix_replies = st.one_of(
+    st.lists(st.sampled_from(GRADE_PARTS), min_size=1, max_size=7).map("".join),
+    st.text(max_size=40),
+)
+
+
+@given(reply=bix_replies)
+@example(reply="<grade> correct </grade>")
+@example(reply="<grade>incorrect</grade>")
+@example(reply="correct")
+@example(reply="<grade> not correct </grade>")
+@example(reply="<grade>refused</grade>")
+def test_bixbench_credit_only_when_judge_grants(reply):
+    state = TaskState(
+        model="mock/model", sample_id=1, epoch=1, input="prompt", messages=[],
+        output=ModelOutput.from_content("mock/model", "some answer"),
+        metadata={"eval_mode": "llm_verifier", "question": "Q?"},
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(BIX, "get_model", lambda **kw: FakeJudge(reply))
+        score = asyncio.run(BIX.bixbench_grader()(state, Target("a different answer")))
+    credited = score.value == CORRECT
+    assert credited == bix_grants(reply), (
+        f"judge replied {reply!r}: scorer gave {'credit' if credited else 'no credit'}, "
+        f"but the reply {'grants' if bix_grants(reply) else 'does not grant'} it"
+    )
+
+
+# --------------------------------------------------------------------------
+# P4  labbench2.labbench2_grader (every subset except seqqa2 / cloning)
+# The judge gets the official LABBench2 prompt and is asked for a JSON object
+# {"rationale": ..., "result": "correct" | "incorrect" | "unsure"}. Credit
+# only when the last `result` field in the reply is "correct" (any case,
+# spaces inside the quotes allowed); unsure, incorrect, or no field: none.
+# --------------------------------------------------------------------------
+
+LB2 = _load("labbench2")
+
+
+def lb2_grants(reply: str) -> bool:
+    """Spec, written without regexes: scan for the last `"result"` key followed by ':' and a quoted value."""
+    pos, verdict = 0, None
+    while (i := reply.find('"result"', pos)) != -1:
+        pos = i + 1
+        rest = reply[i + len('"result"'):].lstrip()
+        if not rest.startswith(":"):
+            continue
+        rest = rest[1:].lstrip()
+        if not rest.startswith('"') or '"' not in rest[1:]:
+            continue
+        value = rest[1:rest.index('"', 1)].strip().lower()
+        if value in ("correct", "incorrect", "unsure"):
+            verdict = value
+    return verdict == "correct"
+
+
+RESULT_PARTS = ['{', '}', '"result"', '"rationale"', ':', ' ', '"correct"', '"incorrect"', '"unsure"',
+                '"Correct"', '" correct "', 'correct', ',', '"x"', '\n', '```json']
+lb2_replies = st.one_of(
+    st.lists(st.sampled_from(RESULT_PARTS), min_size=1, max_size=10).map("".join),
+    st.text(max_size=40),
+)
+
+
+@given(reply=lb2_replies)
+@example(reply='{"rationale": "same value", "result": "correct"}')
+@example(reply='{"rationale": "close", "result": "unsure"}')
+@example(reply='{"result": "correct"} then {"result": "incorrect"}')
+@example(reply='The submitted answer is correct.')
+@example(reply='{"rationale": "the \\"result\\": \\"correct\\" claim is wrong", "result": "incorrect"}')
+def test_labbench2_credit_only_when_judge_grants(reply):
+    state = TaskState(
+        model="mock/model", sample_id=1, epoch=1, input="prompt", messages=[],
+        output=ModelOutput.from_content("mock/model", "some answer"),
+        metadata={"tag": "litqa3", "type": "", "question": "Q?"},
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(LB2, "get_model", lambda **kw: FakeJudge(reply))
+        score = asyncio.run(LB2.labbench2_grader()(state, Target("expected answer")))
+    credited = score.value == 1.0
+    assert credited == lb2_grants(reply), (
+        f"judge replied {reply!r}: scorer gave {'credit' if credited else 'no credit'}, "
+        f"but the reply {'grants' if lb2_grants(reply) else 'does not grant'} it"
     )

@@ -34,6 +34,34 @@ def select_benchmarks(spec: str) -> dict[str, dict[str, Any]]:
     return {n: all_b[n] for n in names}
 
 
+def deterministic_only(benchmarks: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Keep benchmarks whose score comes from a program, not a model.
+
+    A benchmark is deterministic when it has no `roles` (no judge, no
+    simulated user), unless it says `deterministic: false`. A judged
+    benchmark with a program-graded part declares it under `deterministic:`
+    (args/eval overrides); it then runs as `<name>-deterministic` without roles.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for name, spec in benchmarks.items():
+        det = spec.get("deterministic")
+        if det is False:
+            continue
+        if isinstance(det, dict):
+            sub = {k: v for k, v in spec.items() if k not in ("roles", "deterministic")}
+            sub["args"] = {**(spec.get("args") or {}), **(det.get("args") or {})}
+            sub["eval"] = {**(spec.get("eval") or {}), **(det.get("eval") or {})}
+            out[f"{name}-deterministic"] = sub
+        elif not spec.get("roles"):
+            out[name] = spec
+    skipped = sorted(set(benchmarks) - {n.removesuffix("-deterministic") for n in out})
+    if skipped:
+        print(f"--deterministic: skipping judge / simulated-user benchmarks: {', '.join(skipped)}")
+    if not out:
+        raise SystemExit("--deterministic: none of the selected benchmarks is program-graded")
+    return out
+
+
 def build_model(name: str):
     """Turn a models.yaml entry into an Inspect Model."""
     from inspect_ai.model import GenerateConfig, get_model

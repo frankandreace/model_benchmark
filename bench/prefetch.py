@@ -25,14 +25,28 @@ def load_task(task: str, args: dict[str, Any]):
     return task_create(task, **args)
 
 
-def _sandbox_images(task) -> set[str]:
-    images: set[str] = set()
+def _compose_files(task) -> set[str]:
+    files: set[str] = set()
     for sample in task.dataset:
         sb = sample.sandbox or task.sandbox
         cfg = getattr(sb, "config", None)
         if isinstance(cfg, str) and Path(cfg).is_file() and cfg.endswith((".yaml", ".yml")):
-            images.update(re.findall(r"^\s*image:\s*['\"]?([^\s'\"]+)", Path(cfg).read_text(), re.M))
+            files.add(cfg)
+    return files
+
+
+def _sandbox_images(task) -> set[str]:
+    """Images to pull: compose files that build their image locally are built instead."""
+    images: set[str] = set()
+    for cfg in _compose_files(task):
+        text = Path(cfg).read_text()
+        if not re.search(r"^\s*build:", text, re.M):
+            images.update(re.findall(r"^\s*image:\s*['\"]?([^\s'\"]+)", text, re.M))
     return images
+
+
+def _compose_builds(task) -> set[str]:
+    return {cfg for cfg in _compose_files(task) if re.search(r"^\s*build:", Path(cfg).read_text(), re.M)}
 
 
 def _sandbox_dockerfiles(task) -> set[str]:
@@ -59,6 +73,9 @@ def prefetch(benchmarks: dict[str, dict[str, Any]], images: bool) -> None:
             for dockerfile in sorted(_sandbox_dockerfiles(task)):
                 print(f"building sandbox image from {dockerfile} (can take ~10 min the first time)")
                 subprocess.run(["docker", "build", "-f", dockerfile, str(Path(dockerfile).parent)], check=True)
+            for cfg in sorted(_compose_builds(task)):
+                print(f"building sandbox image from {cfg} (first build can take a long time)")
+                subprocess.run(["docker", "compose", "-f", cfg, "build"], check=True)
             imgs = sorted(_sandbox_images(task))
             for i, img in enumerate(imgs, 1):
                 print(f"[{i}/{len(imgs)}] docker pull {img}")

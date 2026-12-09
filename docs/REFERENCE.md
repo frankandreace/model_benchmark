@@ -21,9 +21,18 @@ Terminal-Bench's official harness.
 | `tau2` | τ²-bench airline / retail / telecom | final database state | simulated user |
 | `terminal_bench` | Terminal-Bench 2.0 (via Harbor, Terminus-2 agent) | tests inside each task container | – |
 | `gdpval` | GDPval gold set (220 tasks) | judge grades files against the task's expert rubric | judge |
+| `lab_bench` | LAB-Bench, 8 subtasks (public ~80%; FutureHouse holds back the rest) | multiple choice: accuracy, plus precision and coverage | – |
+| `bixbench` | BixBench v1.5 (205 questions, 59 real datasets) | agent analyses data in R/Python; upstream graders: string match, numeric range, judge | judge |
+| `labbench2` | LABBench2 (~1,900 open-answer tasks, 15 subsets; gated) | `seqqa2` and `cloning`: official validators and cloning simulator; other subsets: judge with the official prompts | judge |
+| `proteingym` | ProteinGym v1.3 (217 deep mutational scans) | rank 50 variants per assay; Spearman ρ with the measured effects | – |
+| `bindinggym` | BindingGYM (25 protein-protein binding scans) | rank 50 variants per assay; Spearman ρ with the measured effects | – |
 
 Everything here runs on your own machine. Benchmarks that only their owners
 can run were left out and replaced:
+
+- **OpenAI's biology benchmarks** (GeneBench-Pro: 10 of 129 questions public;
+  BioBasicsBench: not released) → `lab_bench` and `bixbench` from FutureHouse.
+  BixBench3 (2026) is gated by Edison Scientific; `bixbench` uses the public v1.5.
 
 - **FrontierMath** (Epoch AI keeps 326 of 338 problems private) → `imo_answerbench`
   for breadth and `arxivmath` for research-level difficulty.
@@ -44,7 +53,7 @@ config/benchmarks.yaml   benchmark registry (task, args, run options, helper rol
 custom_tasks/            your own tasks: GDPval judge, FrontierScience judge, ARC-AGI
 bench/                   runner: list / prefetch / run / report
 logs/<run>/<benchmark>/  Inspect logs and Harbor job folders
-results/                 written by `report`: summary.csv, scores.png, scores-dark.png
+results/                 written by `report`: summary.csv, per_question.csv, scores*.png, usage*.png
 gdpval_hf_upload/        GDPval deliverables, ready for OpenAI's official grader
 ```
 
@@ -65,9 +74,10 @@ cp .env.example .env        # then fill in API keys + HF_TOKEN
 docker compose build
 ```
 
-Two datasets are gated on Hugging Face. With the account that owns
-`HF_TOKEN`, request access to both: <https://huggingface.co/datasets/cais/hle>
-and <https://huggingface.co/datasets/QAQAQAQAQ/LiveCodeBench-Pro>.
+Three datasets are gated on Hugging Face. With the account that owns
+`HF_TOKEN`, request access to all of them: <https://huggingface.co/datasets/cais/hle>,
+<https://huggingface.co/datasets/QAQAQAQAQ/LiveCodeBench-Pro> and
+<https://huggingface.co/datasets/EdisonScientific/labbench2>.
 
 Optional: download everything before long runs (datasets, Terminal-Bench
 tasks, sandbox images):
@@ -159,6 +169,27 @@ docker compose --profile viewer up viewer  # http://localhost:7575, every Inspec
 
 Override a task argument for one run: `-T hle.only_hle_verified_gold=true`.
 
+**Only program-graded benchmarks:** `--deterministic` (with no `-b`, it means
+all of them) runs only benchmarks whose score comes from a program (tests,
+exact match, validators, correlation). No judge or simulated-user model is
+called. For LABBench2 this runs only the `seqqa2` and `cloning` subsets, logged as
+`labbench2-deterministic`. Benchmarks choose how they're treated with
+`deterministic:` in `benchmarks.yaml`.
+
+```bash
+docker compose run --rm bench run -m my-model --deterministic
+```
+
+**Random samples:** `--sample N --seed S` runs N randomly drawn samples of
+each benchmark task. For multi-task benchmarks such as `lab_bench` and `tau2`,
+that's N per subtask; for Terminal-Bench, N tasks. The same seed draws the same
+samples (default 0), so models compared with the same seed see the same
+questions, and a resumed run finds them again. `--bench` is another name for `-b`.
+
+```bash
+docker compose run --rm bench run -m my-model --bench proteingym --sample 20 --seed 7
+```
+
 ## The DeepSeek / DGX Spark comparison
 
 - **Run this harness on an x86_64 machine, not on the Sparks.** Several
@@ -186,6 +217,93 @@ Override a task argument for one run: `-T hle.only_hle_verified_gold=true`.
   stderr shown by `report`. Use `--epochs 3` on small sets if you need to tell
   close models apart.
 
+## Tokens and timing
+
+`bench report` records, for every benchmark x model, per question and in
+total:
+
+| Column | Meaning |
+|---|---|
+| `tokens_in/out/reasoning/cache_read`, `tokens_total` | the tested model's own calls only |
+| `helper_tokens` | judge and simulated-user calls, kept separate |
+| `model_s` | time inside the tested model's successful API calls: no tools, no judge, no failed attempts, no retry backoff, no waiting for a connection. **Use this to compare speed.** |
+| `working_s` | everything active: model + tools/sandbox + judge, minus waits |
+| `wall_s` | everything, waits included |
+| `run_wall_s` | first question start to last question end for that model's run |
+| `agent_s` | Terminal-Bench only: Harbor doesn't time single model calls, so this is the agent phase (model + terminal commands) |
+| `retries`, `model_calls`, `errors` | per question, summed |
+
+Per-question numbers add up a question's attempts (ARC-AGI-2's two tries
+count as one question). The tables print medians; `summary.csv` also has mean
+and p90, and `per_question.csv` has every question.
+
+Things that still affect timing, by design:
+- `model_s` includes queueing **inside** the provider or your vLLM server.
+  A server answering 8 requests at once answers each more slowly than with
+  1. To compare the Spark with the API on speed, run both with the same
+  `max_connections` in `models.yaml`.
+- `run_wall_s` depends on `max_connections` and `max_samples`, and spans any
+  gap if a run was stopped and resumed.
+- Models in one `bench run` run at the same time; on a shared machine they
+  compete for CPU during tool and sandbox work (`working_s`), not `model_s`.
+
+`verification/timing/run.sh` checks all of this end to end against a fake
+model server with a known delay and token counts: model time must equal
+calls x delay (judge and queueing excluded), tokens must match exactly.
+
+## BixBench notes
+
+- The sandbox is FutureHouse's analysis environment (R 4.3 + Bioconductor,
+  Python bio stack), vendored in `custom_tasks/bixbench_env/` and built
+  locally because FutureHouse publishes it only for arm64. First build takes
+  about 30 minutes and gives a 13 GB image; `prefetch --images` or the first
+  run does it. Three local changes, explained at the top of its Dockerfile:
+  the Python packages in `requirements.txt` are installed with pip at the same
+  versions, because the conda solver never finished on x86_64; zarr is held
+  below 3 so scanpy imports; and Keras uses the PyTorch backend.
+- Each question's data capsule is downloaded once (59 capsules, ~6 GB) and
+  only its `CapsuleData-*` folder goes into the sandbox. The zips also contain
+  the executed solution notebooks, which are never extracted.
+- No internet in the sandbox by default. A few questions use tools that call
+  web services (Enrichr, MyGene); `-T bixbench.allow_internet=true` allows it,
+  at the risk of the agent looking up the source papers.
+- Scores aren't directly comparable with FutureHouse's published numbers:
+  their agent works in a Jupyter notebook, this one uses bash/python tools.
+
+## LABBench2 notes
+
+- Gated on Hugging Face (see Setup). Attached files (sequences, tables,
+  figures, PDFs) come from Edison Scientific's public storage bucket and are
+  cached under the `hf-cache` volume.
+- Grading uses the official harness (`github.com/EdisonScientific/labbench2`,
+  pinned in the Dockerfile): `seqqa2` and `cloning` answers are checked by its
+  validators and cloning simulator; `dbqa2`, `figqa2*`, `tableqa2*`,
+  `suppqa2*` and the rest by your judge with the official prompts.
+- `mode: inject` (default) pastes text attachments into the prompt and skips
+  questions that need images or PDFs, which a text-only model can't see. Set
+  `-T labbench2.mode=file` for multimodal models: images and PDFs are then
+  attached. Scores from the two modes aren't comparable.
+- The model answers in one turn without tools, like the official default
+  runner.
+
+## ProteinGym and BindingGYM notes
+
+- Each sample is one assay: wild-type sequence(s), a short description of
+  the assay, and 50 variants. Every model sees the same 50 variants, drawn
+  with `variant_seed`. The model ranks them, and the score is Spearman's ρ
+  between its ranking and the measured effects (1 = perfect, 0 = random, can be negative).
+  The benchmark score is the mean ρ over assays. Per-assay ρ is in the logs.
+  ProteinGym's leaderboard averages by protein, then by function category.
+- This follows PG-LLM's setup (sequence + assay description + 50 variants,
+  no alignments or structures). PG-LLM's exact prompt and variant draw aren't
+  public, so compare your models with each other, not with the paper.
+- Variants the model leaves out of its ranking share the last rank. If it
+  gives no `RANKING:` line at all, the assay scores 0.
+- Data: ProteinGym v1.3 substitutions (43 MB zip) and the BindingGYM Zenodo
+  archive (166 MB), downloaded once into the `hf-cache` volume.
+- The score chart puts these on their own -1..1 panel below the percentage
+  panel.
+
 ## About the judge-graded scores
 
 - **GDPval:** OpenAI's official metric is the win rate against human experts,
@@ -194,7 +312,7 @@ Override a task argument for one run: `-T hle.only_hle_verified_gold=true`.
   Use it to compare your models with each other, not with OpenAI's
   leaderboard. (Optional: OpenAI's official grading is an external service;
   the deliverables it needs are saved in `gdpval_hf_upload/`.)
-- **HLE / FrontierScience / IMO-AnswerBench / ArXivMath:** the judge only decides whether an answer matches
+- **HLE / FrontierScience / IMO-AnswerBench / ArXivMath / LABBench2 / BixBench:** the judge only decides whether an answer matches
   the reference (or which rubric points it earns), so the scores are
   comparable with published ones that use a similarly strong judge.
 

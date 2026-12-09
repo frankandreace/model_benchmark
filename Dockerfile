@@ -1,6 +1,17 @@
 # Benchmark runner: Inspect AI + inspect_evals, plus Harbor (Terminal-Bench's
 # harness), with the Docker CLI so sandboxed benchmarks can start their
 # containers on the host Docker daemon through the mounted socket.
+
+# LABBench2's own graders (seqqa2 validators and the cloning simulator, whose
+# PCR step is a small Go program), pinned to one commit of the official repo.
+FROM golang:1.25-bookworm AS labbench2
+ARG LABBENCH2_COMMIT=5eafca562b9f162ff6074197396858a363083936
+RUN git clone https://github.com/EdisonScientific/labbench2 /opt/labbench2 \
+ && git -C /opt/labbench2 checkout ${LABBENCH2_COMMIT} \
+ && cd /opt/labbench2/src/labbench2/cloning/_go/src \
+ && CGO_ENABLED=0 go build -o ../bin/primers-linux-$(go env GOARCH) primers.go \
+ && rm -rf /opt/labbench2/.git
+
 FROM python:3.12-slim-bookworm
 
 RUN apt-get update \
@@ -33,6 +44,12 @@ RUN uv pip install --system --no-cache hypothesis==6.170.33 pytest==9.2.0
 
 # Score charts written by `bench report`.
 RUN uv pip install --system --no-cache matplotlib
+
+# LABBench2 graders. --no-deps: its harness extras would downgrade the
+# provider SDKs Inspect uses; the graders need only these.
+COPY --from=labbench2 /opt/labbench2 /opt/labbench2
+RUN uv pip install --system --no-cache --no-deps -e /opt/labbench2 \
+ && uv pip install --system --no-cache biopython pyahocorasick rapidfuzz primer3-py scipy filelock pydantic-ai-slim pydantic-evals
 
 # Harbor (Terminal-Bench) gets its own venv so its dependencies can't clash
 # with Inspect's.

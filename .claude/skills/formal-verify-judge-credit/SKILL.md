@@ -1,6 +1,6 @@
 ---
 name: formal-verify-judge-credit
-description: Property check that model_benchmark's own judge-graded scorers give a sample credit only when the judge's reply grants it (math_answer.judged_answer for imo_answerbench/arxivmath, gdpval_judged.gdpval_rubric_judge for gdpval). Use after any change to custom_tasks/math_answer.py or custom_tasks/gdpval_judged.py, to a judge prompt or verdict parsing, or before trusting judge-graded scores.
+description: Property check that model_benchmark's own judge-graded scorers give a sample credit only when the judge's reply grants it (math_answer.judged_answer for imo_answerbench/arxivmath, gdpval_judged.gdpval_rubric_judge for gdpval, bixbench.bixbench_grader for bixbench, labbench2.labbench2_grader for labbench2). Use after any change to custom_tasks/math_answer.py, custom_tasks/gdpval_judged.py, custom_tasks/bixbench.py or custom_tasks/labbench2.py, to a judge prompt or verdict parsing, or before trusting judge-graded scores.
 ---
 
 # Judge credit check
@@ -21,6 +21,17 @@ What "grants" means, per scorer:
   `"true"`, `"True"`, `"yes"` or `1`. Score must equal
   `max(0, points of counted items) / positive points`, inside [0, 1].
   Items the judge skipped and ids not in the rubric count for nothing.
+- `bixbench_grader` (judge paths): the judge is asked for `correct`,
+  `incorrect` or `refused` between `<grade>` tags; only a `<grade>` whose
+  content is exactly `correct` (any case, surrounding spaces) grants credit.
+  The non-judge paths (exact/partial string match, numeric range) are plain
+  comparisons and are not part of this property.
+- `labbench2_grader` (judge-graded subsets, everything except `seqqa2` and
+  `cloning`): the judge gets the official prompt and is asked for a JSON
+  object with `result` = `correct` / `incorrect` / `unsure`. Credit only when
+  the last `"result": "..."` field in the reply is `correct` (any case,
+  spaces inside the quotes); otherwise none. The program-graded subsets call
+  upstream validators and are not part of this property.
 
 ## How it is checked
 
@@ -44,7 +55,7 @@ to make a run pass.
 
 ## Current state: passing, no open findings
 
-Both properties pass, including `--deep`. Two findings from the first run
+All four properties pass, including `--deep`. The BixBench and LABBench2 properties were added later and passed on their first run; scratch breaks were caught (BixBench: substring test in `_parse_grade`; LABBench2: `read_result` taking the first `result` field instead of the last, falsified by `{"result": "correct"} then {"result": "incorrect"}`). Two findings from the first run
 were fixed on branch `fix/judge-credit`; they are kept as explicit
 `@example` cases in the test so they can't come back:
 
@@ -60,7 +71,7 @@ were fixed on branch `fix/judge-credit`; they are kept as explicit
 
 ## Reading a result
 
-- **Pass** (`2 passed`): within the cases tried, the scorers credit exactly
+- **Pass** (`3 passed`): within the cases tried, the scorers credit exactly
   what the judge grants.
 - **Fail**: Hypothesis prints the smallest reply or verdict list it found,
   as `judge replied '...': scorer gave credit, but the reply does not grant it`
@@ -81,13 +92,15 @@ Covered code:
 |---|---|
 | `custom_tasks/math_answer.py` | `read_verdict`, `judged_answer` (verdict parsing, credit, retry), `JUDGE` prompt |
 | `custom_tasks/gdpval_judged.py` | `is_met`, `gdpval_rubric_judge` (verdict mapping, score arithmetic), `_parse`, `JUDGE_PROMPT` |
+| `custom_tasks/bixbench.py` | `_parse_grade`, `bixbench_grader` (judge paths), `GRADING_PROMPT`, `RANGE_GRADING_PROMPT` |
+| `custom_tasks/labbench2.py` | `read_result`, `labbench2_grader` (judge paths), `JSON_REQUEST`, `_judge_prompt` routing |
 
 Sync point: the verification was last confirmed at the most recent commit
 that changed **this file**. Find it and what changed since:
 
 ```bash
 SYNC=$(git log -1 --format=%h -- .claude/skills/formal-verify-judge-credit/SKILL.md)
-git diff --stat $SYNC -- custom_tasks/math_answer.py custom_tasks/gdpval_judged.py
+git diff --stat $SYNC -- custom_tasks/math_answer.py custom_tasks/gdpval_judged.py custom_tasks/bixbench.py custom_tasks/labbench2.py
 ```
 
 Any output means the covered code changed after the last confirmation: rerun

@@ -1,0 +1,14 @@
+# Same sandbox with network access (-T bixbench.allow_internet=true), for
+# questions whose tools query web services (e.g. Enrichr, MyGene). With
+# internet the agent could also look up the source papers.
+services:
+  default:
+    image: model-benchmark-bixbench-env:aviary-24c8c5f
+    build:
+      context: .
+      dockerfile: Dockerfile
+      platforms: [linux/amd64]
+    command: tail -f /dev/null
+    init: true
+    working_dir: /workspace
+    stop_grace_period: 1s

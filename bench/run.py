@@ -54,6 +54,8 @@ def run(
     epochs: int | None,
     run_name: str | None,
     overrides: list[str],
+    sample: int | None = None,
+    seed: int = 0,
 ) -> bool:
     defaults = config.benchmarks_file()
     helpers = {k: v or defaults.get(f"default_{k}") for k, v in helpers.items()}
@@ -64,6 +66,8 @@ def run(
     for item in overrides:
         key, _, raw = item.partition("=")
         bench, _, arg = key.partition(".")
+        if arg and bench not in benchmarks and f"{bench}-deterministic" in benchmarks:
+            bench = f"{bench}-deterministic"
         if not arg or bench not in benchmarks:
             raise SystemExit(f"-T expects <benchmark>.<arg>=<value>, got '{item}'")
         task_overrides.setdefault(bench, {})[arg] = config.parse_value(raw)
@@ -75,7 +79,7 @@ def run(
     for bench_name, spec in benchmarks.items():
         try:
             ok = _run_one(bench_name, spec, model_names, models, model_map, helpers,
-                          limit, epochs, run_name, task_overrides)
+                          limit, epochs, run_name, task_overrides, sample, seed)
         except Exception as ex:  # one broken benchmark must not stop the others
             print(f"!!! {bench_name} failed: {type(ex).__name__}: {ex}")
             ok = False
@@ -89,14 +93,15 @@ def run(
 
 
 def _run_one(bench_name, spec, model_names, models, model_map, helpers,
-             limit, epochs, run_name, task_overrides) -> bool:
+             limit, epochs, run_name, task_overrides, sample=None, seed=0) -> bool:
     from inspect_ai import eval_set
 
     log_dir = f"logs/{run_name}/{bench_name}"
     if spec.get("runner") == "harbor":
         from bench.harbor import run_harbor
 
-        return run_harbor(bench_name, spec, model_names, log_dir, limit, task_overrides.get(bench_name, {}))
+        return run_harbor(bench_name, spec, model_names, log_dir, limit, task_overrides.get(bench_name, {}),
+                          sample=sample, seed=seed)
 
     roles = resolve_roles(spec, helpers)
     role_models = {role: config.build_model(name) for role, name in roles.items()}
@@ -106,10 +111,16 @@ def _run_one(bench_name, spec, model_names, models, model_map, helpers,
         eval_opts["limit"] = limit
     if epochs is not None:
         eval_opts["epochs"] = epochs
+    if sample is not None:
+        # Shuffle with the seed, then keep the first N: a random draw that
+        # the same seed reproduces (and that a resumed run finds again).
+        eval_opts["limit"] = sample
+        eval_opts["sample_shuffle"] = seed
 
     role_txt = ", ".join(f"{r}={n}" for r, n in roles.items())
+    pick = f" | {sample} random samples, seed {seed}" if sample is not None else ""
     print(f"\n=== {bench_name}: {', '.join(model_names)}"
-          f"{f' | {role_txt}' if roles else ''} -> {log_dir}")
+          f"{f' | {role_txt}' if roles else ''}{pick} -> {log_dir}")
 
     ok, _ = eval_set(
         tasks=spec["task"],
@@ -123,6 +134,7 @@ def _run_one(bench_name, spec, model_names, models, model_map, helpers,
             "roles": roles,
             "multi_task": isinstance(spec["task"], list),
             "run_name": run_name,
+            "sample": {"n": sample, "seed": seed} if sample is not None else None,
         },
         **eval_opts,
     )

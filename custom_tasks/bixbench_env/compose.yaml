@@ -1,0 +1,14 @@
+# Sandbox for BixBench: the analysis environment, no network (default).
+# The capsule's data files are copied into /workspace/data by the task.
+services:
+  default:
+    image: model-benchmark-bixbench-env:aviary-24c8c5f
+    build:
+      context: .
+      dockerfile: Dockerfile
+      platforms: [linux/amd64]
+    command: tail -f /dev/null
+    init: true
+    network_mode: none
+    working_dir: /workspace
+    stop_grace_period: 1s

@@ -62,6 +62,15 @@ models:
   mock:
     model: mockllm/model
 
+  # Fake server with a known latency, used only by verification/timing/run.sh
+  # to check that the report's token and timing numbers are exact.
+  timing-probe:
+    model: openai-api/probe/fake
+    base_url: http://127.0.0.1:8765/v1
+    api_key_env: PROBE_API_KEY
+    config: {max_tokens: 100}
+    max_connections: 1
+
   # Fully local judge, e.g. a second vLLM server:
   # local-judge:
   #   model: openai-api/judge/Qwen/Qwen3-235B-A22B

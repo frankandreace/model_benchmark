@@ -48,6 +48,26 @@ def harbor_model_args(name: str) -> tuple[list[str], dict[str, str]]:
     return args, {}
 
 
+def dataset_tasks(dataset: str) -> list[str]:
+    """Task names of a Harbor registry dataset (exported once under ~/.cache/bench-harbor)."""
+    out = Path.home() / ".cache" / "bench-harbor" / dataset.replace("@", "-")
+    if not (out / ".complete").exists():
+        subprocess.run(["harbor", "download", dataset, "-o", str(out)], check=True,
+                       stdout=subprocess.DEVNULL)
+        (out / ".complete").touch()
+    return sorted(p.parent.name for p in out.rglob("task.toml"))
+
+
+def pick_tasks(dataset: str, n: int, seed: int) -> list[str]:
+    """n task names drawn at random; the same seed draws the same tasks."""
+    import random
+
+    names = dataset_tasks(dataset)
+    if not names:
+        raise SystemExit(f"{dataset}: no tasks found to sample from")
+    return sorted(random.Random(seed).sample(names, min(n, len(names))))
+
+
 def run_harbor(
     bench_name: str,
     spec: dict[str, Any],
@@ -55,8 +75,14 @@ def run_harbor(
     log_dir: str,
     limit: int | None,
     overrides: dict[str, Any],
+    sample: int | None = None,
+    seed: int = 0,
 ) -> bool:
     all_ok = True
+    dataset = overrides.get("dataset", spec["dataset"])
+    picked = pick_tasks(dataset, sample, seed) if sample is not None else []
+    if picked:
+        print(f"{bench_name}: {len(picked)} random tasks (seed {seed}): {', '.join(picked)}")
     for name in model_names:
         is_mock = config.models()[name]["model"].startswith("mockllm/")
         jobs_dir = Path(log_dir).resolve()
@@ -64,7 +90,7 @@ def run_harbor(
 
         cmd = [
             "harbor", "run", "--yes",
-            "-d", overrides.get("dataset", spec["dataset"]),
+            "-d", dataset,
             "--jobs-dir", str(jobs_dir),
             "--job-name", name,
             "-n", str(overrides.get("n_concurrent", spec.get("n_concurrent", 4))),
@@ -81,6 +107,8 @@ def run_harbor(
             cmd += ["--ak", kw]
         if limit is not None:
             cmd += ["-l", str(limit)]
+        for t in picked:
+            cmd += ["-i", t]
         cmd += [str(a) for a in spec.get("extra_args", [])]
 
         print(f"\n=== {bench_name}: {name} -> {jobs_dir / name}")

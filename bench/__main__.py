@@ -3,6 +3,8 @@
     python -m bench list                       # benchmarks in config + every inspect_evals task
     python -m bench prefetch [--images]        # download datasets (and sandbox images) ahead of time
     python -m bench run -m a,b -b hle,gdpval [-j judge] [--user-sim model] [--limit N]
+    python -m bench run -m a --deterministic                 # only benchmarks graded by a program
+    python -m bench run -m a --bench proteingym --sample 20 --seed 7   # 20 random samples, reproducible
     python -m bench report                     # results/summary.csv + table
 """
 
@@ -26,10 +28,18 @@ def main() -> None:
 
     r = sub.add_parser("run", help="run benchmarks against models")
     r.add_argument("-m", "--models", required=True, help="comma-separated names from models.yaml")
-    r.add_argument("-b", "--benchmarks", required=True, help="comma-separated names from benchmarks.yaml, or 'all'")
+    r.add_argument("-b", "--benchmarks", "--bench",
+                   help="comma-separated names from benchmarks.yaml, or 'all' (default with --deterministic)")
+    r.add_argument("--deterministic", action="store_true",
+                   help="only benchmarks scored by a program (tests, exact match, validators): "
+                        "no judge or simulated-user model; mixed benchmarks run their program-graded part")
     r.add_argument("-j", "--judge", help="judge model name (default: default_judge in benchmarks.yaml)")
     r.add_argument("--user-sim", help="simulated-user model for τ²-bench (default: default_user_sim)")
     r.add_argument("--limit", type=int, help="only run the first N samples (smoke test)")
+    r.add_argument("--sample", type=int, metavar="N",
+                   help="run N randomly drawn samples of each benchmark task (per task for multi-task benchmarks)")
+    r.add_argument("--seed", type=int, default=0,
+                   help="random seed for --sample (default 0); same seed = same samples")
     r.add_argument("--epochs", type=int, help="repeat each sample N times")
     r.add_argument("--run-name", help="log sub-folder (default: timestamp); reuse it to resume")
     r.add_argument("-T", action="append", default=[], metavar="BENCH.ARG=VALUE",
@@ -72,11 +82,20 @@ def dispatch(args: argparse.Namespace) -> None:
         prefetch(config.select_benchmarks(args.benchmarks), images=args.images)
     elif args.cmd == "run":
         from bench.run import run
+        if not args.benchmarks and not args.deterministic:
+            raise SystemExit("run: pass -b/--bench <names|all> or --deterministic")
+        if args.sample is not None and args.limit is not None:
+            raise SystemExit("run: --sample and --limit both pick samples; use one")
+        benchmarks = config.select_benchmarks(args.benchmarks or "all")
+        if args.deterministic:
+            benchmarks = config.deterministic_only(benchmarks)
         ok = run(
             model_names=[m.strip() for m in args.models.split(",") if m.strip()],
-            benchmarks=config.select_benchmarks(args.benchmarks),
+            benchmarks=benchmarks,
             helpers={"judge": args.judge, "user_sim": args.user_sim},
             limit=args.limit,
+            sample=args.sample,
+            seed=args.seed,
             epochs=args.epochs,
             run_name=args.run_name,
             overrides=args.T,
